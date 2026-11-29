@@ -63,6 +63,7 @@ export class GameScene extends Phaser.Scene {
 
   private setWaypoint(point: Point): void {
     this.waypoint = { x: Phaser.Math.Clamp(point.x, 0, WORLD.width), y: Phaser.Math.Clamp(point.y, 0, WORLD.height) };
+    this.publishSnapshot(this.time.now, true);
   }
 
   private toggleMap(): void {
