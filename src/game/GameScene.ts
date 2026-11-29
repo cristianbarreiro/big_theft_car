@@ -81,6 +81,10 @@ export class GameScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keys.M) || Phaser.Input.Keyboard.JustDown(this.keys.TAB)) this.toggleMap();
     if (Phaser.Input.Keyboard.JustDown(this.keys.ESC)) this.togglePause();
     if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact();
+    if (this.mapVisible) {
+      this.drawWorld();
+      return;
+    }
 
     if (this.activeVehicle) this.updateVehicle(dt);
     else this.updateOnFoot(dt);
@@ -217,10 +221,10 @@ export class GameScene extends Phaser.Scene {
     });
 
     g.fillStyle(0x315b43);
-    g.fillRoundedRect(2500, 100, 560, 300, 22);
+    g.fillRoundedRect(2580, 2110, 500, 205, 22);
     for (let i = 0; i < 18; i += 1) {
-      const x = 2540 + (i % 6) * 85;
-      const y = 145 + Math.floor(i / 6) * 80;
+      const x = 2610 + (i % 6) * 75;
+      const y = 2140 + Math.floor(i / 6) * 55;
       g.fillStyle(0x244c36);
       g.fillCircle(x, y, 18);
       g.fillStyle(0x6e9560);
