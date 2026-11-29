@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
 import { circleIntersectsRect, WORLD, type Point } from '../domain/world';
-import { VEHICLE_CATALOGUE, getVehicleDefinition, type VehicleId } from '../domain/vehicles';
+import { getVehicleDefinition, type VehicleId } from '../domain/vehicles';
 import { gameEvents, type GameSnapshot } from './events';
-import { BUILDINGS, VEHICLE_SPAWNS } from './worldLayout';
+import { BUILDINGS, ROADS, VEHICLE_SPAWNS } from './worldLayout';
 
 interface VehicleState {
   instanceId: string;
@@ -24,9 +24,8 @@ export class GameScene extends Phaser.Scene {
   private playerAngle = 0;
   private waypoint: Point | null = null;
   private mapVisible = false;
+  private paused = false;
   private lastPublish = 0;
-  private interactionMessage = '';
-  private messageUntil = 0;
 
   constructor() {
     super('GameScene');
@@ -51,19 +50,19 @@ export class GameScene extends Phaser.Scene {
     }));
     this.activeVehicle = this.vehicles[0];
     this.activeVehicle.occupied = true;
-    this.showMessage('NEW ROTTERDAM — Find your next ride');
     gameEvents.on('set-waypoint', this.setWaypoint, this);
     gameEvents.on('toggle-map', this.toggleMap, this);
+    gameEvents.on('pause-request', this.togglePause, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       gameEvents.off('set-waypoint', this.setWaypoint, this);
       gameEvents.off('toggle-map', this.toggleMap, this);
+      gameEvents.off('pause-request', this.togglePause, this);
     });
     this.publishSnapshot(0, true);
   }
 
   private setWaypoint(point: Point): void {
     this.waypoint = { x: Phaser.Math.Clamp(point.x, 0, WORLD.width), y: Phaser.Math.Clamp(point.y, 0, WORLD.height) };
-    this.showMessage('Waypoint set');
   }
 
   private toggleMap(): void {
@@ -71,15 +70,16 @@ export class GameScene extends Phaser.Scene {
     gameEvents.emit('map-visibility', this.mapVisible);
   }
 
-  private showMessage(message: string): void {
-    this.interactionMessage = message;
-    this.messageUntil = this.time.now + 2200;
+  private togglePause(): void {
+    this.paused = !this.paused;
+    gameEvents.emit('pause-state', this.paused);
   }
 
   update(time: number, delta: number): void {
+    if (this.paused) return;
     const dt = Math.min(delta / 1000, 0.05);
     if (Phaser.Input.Keyboard.JustDown(this.keys.M) || Phaser.Input.Keyboard.JustDown(this.keys.TAB)) this.toggleMap();
-    if (Phaser.Input.Keyboard.JustDown(this.keys.ESC)) gameEvents.emit('pause-request');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.ESC)) this.togglePause();
     if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact();
 
     if (this.activeVehicle) this.updateVehicle(dt);
@@ -107,7 +107,7 @@ export class GameScene extends Phaser.Scene {
     else vehicle.speed *= Math.pow(0.12, dt);
     vehicle.speed = Phaser.Math.Clamp(vehicle.speed, -definition.maxSpeed * 0.38, definition.maxSpeed);
 
-    const steering = (Number(right) - Number(left));
+    const steering = Number(right) - Number(left);
     const speedFactor = Math.min(1, Math.abs(vehicle.speed) / 85);
     vehicle.angle += steering * definition.handling * speedFactor * dt * (vehicle.speed >= 0 ? 1 : -1);
 
@@ -142,24 +142,26 @@ export class GameScene extends Phaser.Scene {
   private interact(): void {
     if (this.activeVehicle) {
       if (Math.abs(this.activeVehicle.speed) > 42) {
-        this.showMessage('Stop the car before exiting');
+        gameEvents.emit('toast', 'Stop the car before exiting');
         return;
       }
       const car = this.activeVehicle;
+      const sideAngle = car.angle + Math.PI / 2;
       const candidates = [
-        { x: car.x + Math.cos(car.angle + Math.PI / 2) * 34, y: car.y + Math.sin(car.angle + Math.PI / 2) * 34 },
-        { x: car.x - Math.cos(car.angle + Math.PI / 2) * 34, y: car.y - Math.sin(car.angle + Math.PI / 2) * 34 },
+        { x: car.x + Math.cos(sideAngle) * 34, y: car.y + Math.sin(sideAngle) * 34 },
+        { x: car.x - Math.cos(sideAngle) * 34, y: car.y - Math.sin(sideAngle) * 34 },
       ];
       const exit = candidates.find((candidate) => !this.collides(candidate, 12) && candidate.x > 12 && candidate.y > 12 && candidate.x < WORLD.width - 12 && candidate.y < WORLD.height - 12);
       if (!exit) {
-        this.showMessage('No safe place to exit here');
+        gameEvents.emit('toast', 'No safe place to exit here');
         return;
       }
       car.occupied = false;
       this.player = exit;
       this.playerAngle = car.angle;
       this.activeVehicle = null;
-      this.showMessage('On foot — approach a vehicle and press E');
+      gameEvents.emit('toast', 'On foot — approach a vehicle and press E');
+      this.publishSnapshot(this.time.now, true);
       return;
     }
 
@@ -170,13 +172,14 @@ export class GameScene extends Phaser.Scene {
       .sort((a, b) => a.distance - b.distance)[0];
 
     if (!nearest) {
-      this.showMessage('No vehicle nearby');
+      gameEvents.emit('toast', 'No vehicle nearby');
       return;
     }
     nearest.vehicle.occupied = true;
     nearest.vehicle.speed = 0;
     this.activeVehicle = nearest.vehicle;
-    this.showMessage(`Stole ${getVehicleDefinition(nearest.vehicle.type).name}`);
+    gameEvents.emit('toast', `Stole ${getVehicleDefinition(nearest.vehicle.type).name}`);
+    this.publishSnapshot(this.time.now, true);
   }
 
   private drawWorld(): void {
@@ -185,17 +188,15 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0x263a35);
     g.fillRect(0, 0, WORLD.width, WORLD.height);
 
-    // Continuous road grid.
     g.fillStyle(0x30383b);
-    [170, 700, 1230, 1760, 2290, 2820].forEach((x) => g.fillRect(x - 112, 0, 224, WORLD.height));
-    [170, 730, 1290, 1850, 2290].forEach((y) => g.fillRect(0, y - 112, WORLD.width, 224));
+    ROADS.vertical.forEach((x) => g.fillRect(x - 112, 0, 224, WORLD.height));
+    ROADS.horizontal.forEach((y) => g.fillRect(0, y - 112, WORLD.width, 224));
 
-    // Lane markings.
     g.lineStyle(2, 0xb8b28e, 0.42);
-    [170, 700, 1230, 1760, 2290, 2820].forEach((x) => {
+    ROADS.vertical.forEach((x) => {
       for (let y = 0; y < WORLD.height; y += 62) g.lineBetween(x, y, x, y + 28);
     });
-    [170, 730, 1290, 1850, 2290].forEach((y) => {
+    ROADS.horizontal.forEach((y) => {
       for (let x = 0; x < WORLD.width; x += 62) g.lineBetween(x, y, x + 28, y);
     });
 
@@ -215,10 +216,8 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    // Park and waterfront landmarks.
     g.fillStyle(0x315b43);
     g.fillRoundedRect(2500, 100, 560, 300, 22);
-    g.fillStyle(0x47734f);
     for (let i = 0; i < 18; i += 1) {
       const x = 2540 + (i % 6) * 85;
       const y = 145 + Math.floor(i / 6) * 80;
