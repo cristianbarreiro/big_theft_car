@@ -77,10 +77,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    if (Phaser.Input.Keyboard.JustDown(this.keys.ESC)) {
+      this.togglePause();
+      if (this.paused) return;
+    }
     if (this.paused) return;
     const dt = Math.min(delta / 1000, 0.05);
     if (Phaser.Input.Keyboard.JustDown(this.keys.M) || Phaser.Input.Keyboard.JustDown(this.keys.TAB)) this.toggleMap();
-    if (Phaser.Input.Keyboard.JustDown(this.keys.ESC)) this.togglePause();
     if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact();
     if (this.mapVisible) {
       this.drawWorld();
